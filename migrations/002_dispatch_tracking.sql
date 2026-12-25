@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT NOT NULL UNIQUE,available REAL NOT NULL,lease_until REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS tracking_events(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT NOT NULL,event TEXT NOT NULL,created REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS offers_order_state_expiry ON offers(order_id,state,expires);
+CREATE INDEX IF NOT EXISTS offers_rider_state_expiry ON offers(rider,state,expires);
+CREATE INDEX IF NOT EXISTS jobs_available ON jobs(available,lease_until);
+CREATE INDEX IF NOT EXISTS events_order_id ON tracking_events(order_id,id);
+CREATE INDEX IF NOT EXISTS orders_customer_created ON orders(customer,created);
+CREATE INDEX IF NOT EXISTS orders_restaurant_status ON orders(restaurant,status);
+CREATE INDEX IF NOT EXISTS orders_rider_status ON orders(rider,status);
+CREATE VIRTUAL TABLE IF NOT EXISTS location_index USING rtree(rowid,min_lat,max_lat,min_lng,max_lng);

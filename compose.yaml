@@ -1,0 +1,35 @@
+services:
+  tomato-live:
+    build: .
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      PORT: "3000"
+      DATABASE_PATH: /data/tomato.db
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to a private random value of at least 32 characters}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set WEBHOOK_SECRET}
+      SUPPORT_AI_URL: ${SUPPORT_AI_URL:-}
+      SUPPORT_AI_API_KEY: ${SUPPORT_AI_API_KEY:-}
+      SUPPORT_AI_MODEL: ${SUPPORT_AI_MODEL:-}
+      EVAL_ACTORS_ENABLED: ${EVAL_ACTORS_ENABLED:-false}
+      DISPATCH_RADIUS_KM: ${DISPATCH_RADIUS_KM:-5}
+      MAX_DISPATCH_RADIUS_KM: ${MAX_DISPATCH_RADIUS_KM:-10}
+      SURGE_BACKLOG_THRESHOLD: ${SURGE_BACKLOG_THRESHOLD:-20}
+      SURGE_ASSIGNMENT_ENABLED: ${SURGE_ASSIGNMENT_ENABLED:-true}
+      BATCHING_ENABLED: ${BATCHING_ENABLED:-true}
+      BATCH_DISTANCE_KM: ${BATCH_DISTANCE_KM:-1}
+      BATCH_WINDOW_MS: ${BATCH_WINDOW_MS:-250}
+      TRACKING_RETENTION_DAYS: ${TRACKING_RETENTION_DAYS:-30}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    volumes:
+      - tomato-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  tomato-data:
