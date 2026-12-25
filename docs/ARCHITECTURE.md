@@ -1,6 +1,6 @@
 # Tomato Live architecture
 
-One Python process serves HTTP and runs a dispatch worker thread. SQLite persists orders, dispatch work and tracking events across process restarts.
+One Python process serves HTTP and runs a dispatch worker thread. Peewee models in `tomato_live/storage/models.py` map application queries onto the existing schema. Versioned SQL migrations retain SQLite-specific triggers and the RTree virtual table. SQLite persists orders, dispatch work and tracking events across process restarts.
 
 ```mermaid
 flowchart LR

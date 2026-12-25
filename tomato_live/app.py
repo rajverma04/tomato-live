@@ -18,6 +18,7 @@ def main() -> None:
     migrate()
     threading.Thread(target=worker, daemon=True, name="dispatch-worker").start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), API)
+    print(f"Tomato Live listening on port {server.server_port} — http://localhost:{server.server_port}/docs", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

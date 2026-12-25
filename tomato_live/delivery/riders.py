@@ -1,11 +1,21 @@
 from __future__ import annotations
+from tomato_live.storage.models import (
+    Actor,
+    ActorRowID,
+    DispatchMetric,
+    Job,
+    Location,
+    LocationIndex,
+    Offer,
+    Order,
+    db,
+)
 
 import math
 import time
 
 from tomato_live.core.config import MAX_DISPATCH_RADIUS_KM, RADIUS_KM, SURGE_ENABLED
 from tomato_live.core.signals import EVENTS
-from tomato_live.storage.database import database
 from tomato_live.delivery.geo import distance_km, valid_coords
 from tomato_live.storage.events import emit
 from tomato_live.api.openapi import OPENAPI
@@ -23,59 +33,58 @@ def location(request, actor: dict, rider: str, data: dict) -> None:
     if not valid_coords(lat, lng):
         raise ValueError("Invalid coordinates")
     now = time.time()
-    with database() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        previous = conn.execute(
-            "SELECT seen FROM locations WHERE rider=?", (rider,)
-        ).fetchone()
+    with db.connection_context():
+        db.begin("IMMEDIATE")
+        previous = (
+            Location.select(Location.seen)
+            .where(Location.rider == rider)
+            .dicts()
+            .first()
+        )
         if previous is None or previous["seen"] <= now - 60:
             # Expedite existing jobs near a returning rider without creating jobs per ping.
             radius = MAX_DISPATCH_RADIUS_KM if SURGE_ENABLED else RADIUS_KM
             lat_delta = radius / 110.574
-            lng_delta = radius / max(
-                1.0, 111.320 * abs(math.cos(math.radians(lat)))
-            )
-            conn.execute(
-                """UPDATE jobs SET available=? WHERE available>? AND order_id IN
-                (SELECT id FROM orders WHERE status='READY' AND rider IS NULL
-                 AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?)""",
-                (
-                    now,
-                    now,
-                    lat - lat_delta,
-                    lat + lat_delta,
-                    lng - lng_delta,
-                    lng + lng_delta,
+            lng_delta = radius / max(1.0, 111.320 * abs(math.cos(math.radians(lat))))
+            Job.update(available=now).where(
+                Job.available > now,
+                Job.order_id.in_(
+                    Order.select(Order.id).where(
+                        Order.status == "READY",
+                        Order.rider.is_null(),
+                        Order.lat.between(lat - lat_delta, lat + lat_delta),
+                        Order.lng.between(lng - lng_delta, lng + lng_delta),
+                    )
                 ),
-            )
-        conn.execute(
-            "INSERT INTO locations VALUES(?,?,?,?) ON CONFLICT(rider) DO UPDATE SET lat=excluded.lat,lng=excluded.lng,seen=excluded.seen",
-            (rider, lat, lng, now),
+            ).execute()
+        Location.insert(rider=rider, lat=lat, lng=lng, seen=now).on_conflict(
+            conflict_target=[Location.rider],
+            preserve=[Location.lat, Location.lng, Location.seen],
+        ).execute()
+        row = (
+            Actor.select(ActorRowID.alias("rowid"))
+            .where(Actor.id == rider)
+            .dicts()
+            .first()
         )
-        row = conn.execute(
-            "SELECT rowid FROM actors WHERE id=?", (rider,)
-        ).fetchone()
-        conn.execute(
-            "INSERT OR REPLACE INTO location_index VALUES(?,?,?,?,?)",
-            (row["rowid"], lat, lat, lng, lng),
+        LocationIndex.replace(
+            rowid=row["rowid"], min_lat=lat, max_lat=lat, min_lng=lng, max_lng=lng
+        ).execute()
+        orders = list(
+            Order.select(Order.id, Order.lat, Order.lng)
+            .where(Order.rider == rider, Order.status.in_(["READY", "PICKED_UP"]))
+            .dicts()
         )
-        orders = conn.execute(
-            "SELECT id,lat,lng FROM orders WHERE rider=? AND status IN ('READY','PICKED_UP')",
-            (rider,),
-        ).fetchall()
         for order in orders:
             eta = max(
                 1,
-                math.ceil(
-                    distance_km(lat, lng, order["lat"], order["lng"]) / 25 * 60
-                ),
+                math.ceil(distance_km(lat, lng, order["lat"], order["lng"]) / 25 * 60),
             )
             emit(
-                conn,
                 order["id"],
                 {"type": "location", "lat": lat, "lng": lng, "eta_minutes": eta},
             )
-        conn.execute("COMMIT")
+        db.commit()
     # The worker already schedules retries for waiting orders.
     if orders:
         EVENTS.set()
@@ -85,14 +94,21 @@ def location(request, actor: dict, rider: str, data: dict) -> None:
 def accept(request, actor: dict, rider: str, offer_id: str) -> None:
     if actor["role"] != "rider" or actor["sub"] != rider:
         return request.reply(403, {"error": "forbidden", "message": "Forbidden"})
-    with database() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        offer = conn.execute(
-            "SELECT * FROM offers WHERE id=? AND rider=? AND state='PENDING' AND expires>?",
-            (offer_id, rider, time.time()),
-        ).fetchone()
+    with db.connection_context():
+        db.begin("IMMEDIATE")
+        offer = (
+            Offer.select()
+            .where(
+                Offer.id == offer_id,
+                Offer.rider == rider,
+                Offer.state == "PENDING",
+                Offer.expires > time.time(),
+            )
+            .dicts()
+            .first()
+        )
         if not offer:
-            conn.execute("ROLLBACK")
+            db.rollback()
             return request.reply(
                 409,
                 {
@@ -101,22 +117,29 @@ def accept(request, actor: dict, rider: str, offer_id: str) -> None:
                 },
             )
         batch = (
-            conn.execute(
-                "SELECT * FROM offers WHERE batch_id=? AND state='PENDING' AND expires>? ORDER BY created,id",
-                (offer["batch_id"], time.time()),
-            ).fetchall()
+            list(
+                Offer.select()
+                .where(
+                    Offer.batch_id == offer["batch_id"],
+                    Offer.state == "PENDING",
+                    Offer.expires > time.time(),
+                )
+                .order_by(Offer.created, Offer.id)
+                .dicts()
+            )
             if offer["batch_id"]
             else [offer]
         )
         orders = [
-            conn.execute(
-                "SELECT * FROM orders WHERE id=?", (item["order_id"],)
-            ).fetchone()
+            Order.select().where(Order.id == item["order_id"]).dicts().first()
             for item in batch
         ]
-        capacity = conn.execute(
-            "SELECT capacity,active FROM actors WHERE id=?", (rider,)
-        ).fetchone()
+        capacity = (
+            Actor.select(Actor.capacity, Actor.active)
+            .where(Actor.id == rider)
+            .dicts()
+            .first()
+        )
         if (
             not orders
             or any(
@@ -126,7 +149,7 @@ def accept(request, actor: dict, rider: str, offer_id: str) -> None:
             or not capacity
             or capacity["active"] + len(orders) > capacity["capacity"]
         ):
-            conn.execute("ROLLBACK")
+            db.rollback()
             return request.reply(
                 409,
                 {
@@ -134,24 +157,27 @@ def accept(request, actor: dict, rider: str, offer_id: str) -> None:
                     "message": "Order or rider unavailable",
                 },
             )
-        conn.execute(
-            "UPDATE offers SET state='ACCEPTED' WHERE id=? AND state='PENDING'",
-            (offer_id,),
-        )
+        Offer.update(state="ACCEPTED").where(
+            Offer.id == offer_id, Offer.state == "PENDING"
+        ).execute()
         if offer["batch_id"]:
-            conn.execute(
-                "UPDATE offers SET state='ACCEPTED' WHERE batch_id=? AND id<>? AND state='PENDING'",
-                (offer["batch_id"], offer_id),
-            )
+            Offer.update(state="ACCEPTED").where(
+                Offer.batch_id == offer["batch_id"],
+                Offer.id != offer_id,
+                Offer.state == "PENDING",
+            ).execute()
         for item in orders:
             if (
-                conn.execute(
-                    "UPDATE orders SET rider=? WHERE id=? AND rider IS NULL AND status='READY'",
-                    (rider, item["id"]),
-                ).rowcount
+                Order.update(rider=rider)
+                .where(
+                    Order.id == item["id"],
+                    Order.rider.is_null(),
+                    Order.status == "READY",
+                )
+                .execute()
                 != 1
             ):
-                conn.execute("ROLLBACK")
+                db.rollback()
                 return request.reply(
                     409,
                     {
@@ -159,16 +185,15 @@ def accept(request, actor: dict, rider: str, offer_id: str) -> None:
                         "message": "Order changed concurrently",
                     },
                 )
-            conn.execute(
-                "UPDATE dispatch_metrics SET accepted_at=? WHERE order_id=? AND accepted_at IS NULL",
-                (time.time(), item["id"]),
-            )
-        conn.execute(
-            "UPDATE actors SET active=active+? WHERE id=?", (len(orders), rider)
-        )
+            DispatchMetric.update(accepted_at=time.time()).where(
+                DispatchMetric.order_id == item["id"],
+                DispatchMetric.accepted_at.is_null(),
+            ).execute()
+        Actor.update(active=Actor.active + len(orders)).where(
+            Actor.id == rider
+        ).execute()
         for item in orders:
             emit(
-                conn,
                 item["id"],
                 {
                     "type": "assigned",
@@ -176,7 +201,7 @@ def accept(request, actor: dict, rider: str, offer_id: str) -> None:
                     "batch_id": offer["batch_id"],
                 },
             )
-        conn.execute("COMMIT")
+        db.commit()
         EVENTS.set()
     return request.reply(
         200,

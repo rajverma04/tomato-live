@@ -2,7 +2,7 @@
 
 import time
 
-from tomato_live.storage.database import database
+from tomato_live.storage.models import Order, TrackingEvent, db
 from tomato_live.core.signals import EVENTS, STOP
 
 
@@ -25,10 +25,8 @@ def stream_order(request, actor, order_id):
                 "message": "Last-Event-ID must be non-negative",
             },
         )
-    with database() as conn:
-        order = conn.execute(
-            "SELECT * FROM orders WHERE id=?", (order_id,)
-        ).fetchone()
+    with db.connection_context():
+        order = Order.select().where(Order.id == order_id).dicts().first()
         if not request.can_view(actor, order):
             return request.reply(
                 404, {"error": "not_found", "message": "Order not found"}
@@ -40,16 +38,17 @@ def stream_order(request, actor, order_id):
     request.end_headers()
     deadline = time.time() + 30
     while time.time() < deadline and not STOP.is_set():
-        with database() as conn:
-            rows = conn.execute(
-                "SELECT id,event FROM tracking_events WHERE order_id=? AND id>? ORDER BY id LIMIT 100",
-                (order_id, last_id),
-            ).fetchall()
+        with db.connection_context():
+            rows = list(
+                TrackingEvent.select(TrackingEvent.id, TrackingEvent.event)
+                .where(TrackingEvent.order_id == order_id, TrackingEvent.id > last_id)
+                .order_by(TrackingEvent.id)
+                .limit(100)
+                .dicts()
+            )
         for row in rows:
             last_id = row["id"]
-            request.wfile.write(
-                f"id: {last_id}\ndata: {row['event']}\n\n".encode()
-            )
+            request.wfile.write(f"id: {last_id}\ndata: {row['event']}\n\n".encode())
         request.wfile.flush()
         if not rows:
             request.wfile.write(b": keepalive\n\n")

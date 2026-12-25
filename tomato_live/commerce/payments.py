@@ -1,4 +1,5 @@
 from __future__ import annotations
+from tomato_live.storage.models import Order, Payment, db
 
 import hashlib
 import hmac
@@ -7,7 +8,6 @@ import time
 
 from tomato_live.core.config import WEBHOOK_SECRET
 from tomato_live.core.signals import EVENTS
-from tomato_live.storage.database import database
 from tomato_live.storage.events import emit
 
 
@@ -42,13 +42,11 @@ def webhook(request, raw: bytes, data: dict) -> None:
     if not isinstance(order_id, str) or type(amount) is not int or amount < 0:
         raise ValueError("Invalid payment data")
     body_hash = hashlib.sha256(raw).hexdigest()
-    with database() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        order = conn.execute(
-            "SELECT total FROM orders WHERE id=?", (order_id,)
-        ).fetchone()
+    with db.connection_context():
+        db.begin("IMMEDIATE")
+        order = Order.select(Order.total).where(Order.id == order_id).dicts().first()
         if not order or order["total"] != amount:
-            conn.execute("ROLLBACK")
+            db.rollback()
             return request.reply(
                 400,
                 {
@@ -56,29 +54,30 @@ def webhook(request, raw: bytes, data: dict) -> None:
                     "message": "Payment amount does not match order",
                 },
             )
-        existing = conn.execute(
-            "SELECT order_id,amount,body_hash FROM payments WHERE event=?",
-            (event_id,),
-        ).fetchone()
+        existing = (
+            Payment.select(Payment.order_id, Payment.amount, Payment.body_hash)
+            .where(Payment.event == event_id)
+            .dicts()
+            .first()
+        )
         if existing:
             if (
                 existing["order_id"] != order_id
                 or existing["amount"] != amount
                 or existing["body_hash"] != body_hash
             ):
-                conn.execute("ROLLBACK")
+                db.rollback()
                 return request.reply(
                     409,
                     {"error": "event_conflict", "message": "Event ID was reused"},
                 )
-            conn.execute("COMMIT")
+            db.commit()
             return request.reply(200, {"received": True, "duplicate": True})
-        conn.execute(
-            "INSERT INTO payments(event,order_id,amount,body_hash) VALUES(?,?,?,?)",
-            (event_id, order_id, amount, body_hash),
-        )
-        conn.execute("UPDATE orders SET payment='PAID' WHERE id=?", (order_id,))
-        emit(conn, order_id, {"type": "payment", "status": "PAID"})
-        conn.execute("COMMIT")
+        Payment.insert(
+            event=event_id, order_id=order_id, amount=amount, body_hash=body_hash
+        ).execute()
+        Order.update(payment="PAID").where(Order.id == order_id).execute()
+        emit(order_id, {"type": "payment", "status": "PAID"})
+        db.commit()
         EVENTS.set()
     return request.reply(200, {"received": True})

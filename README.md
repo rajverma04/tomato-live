@@ -1,6 +1,6 @@
 # Tomato Live
 
-Backend implementation of the India AI Open “Tomato Live” brief. This project has no third-party Python dependencies and can run locally with Python 3.11+ and SQLite. The HTTP API is the main deliverable; no frontend is required by the brief.
+Backend implementation of the India AI Open “Tomato Live” brief. This project uses Peewee ORM with SQLite and runs locally with Python 3.11+. The HTTP API is the main deliverable; no frontend is required by the brief.
 
 ## Repository layout
 
@@ -18,6 +18,9 @@ Backend implementation of the India AI Open “Tomato Live” brief. This projec
 
 ```sh
 cd /path/to/AccioJob
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 cp .env.example .env
 # Replace JWT_SECRET with a private random value of at least 32 characters.
 python3 server.py

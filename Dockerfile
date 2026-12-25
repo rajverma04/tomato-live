@@ -8,6 +8,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN groupadd --system app && useradd --system --gid app --home-dir /app app \
     && mkdir -p /app /data && chown -R app:app /app /data
 WORKDIR /app
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 COPY --chown=app:app server.py ./
 COPY --chown=app:app tools/ ./tools/
 COPY --chown=app:app tomato_live/ ./tomato_live/

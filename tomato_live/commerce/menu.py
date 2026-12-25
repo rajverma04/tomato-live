@@ -1,8 +1,8 @@
 from __future__ import annotations
+from tomato_live.storage.models import Actor, MenuItem, db
 
 import uuid
 
-from tomato_live.storage.database import database
 from tomato_live.api.openapi import OPENAPI
 
 
@@ -24,16 +24,18 @@ def menu(request, actor: dict, restaurant: str, data: dict) -> None:
         or not 1 <= price <= 100_000_000
     ):
         raise ValueError("Invalid menu item")
-    with database() as conn:
-        if not conn.execute(
-            "SELECT 1 FROM actors WHERE id=? AND role='restaurant'", (restaurant,)
-        ).fetchone():
+    with db.connection_context():
+        if (
+            not Actor.select(Actor.id)
+            .where(Actor.id == restaurant, Actor.role == "restaurant")
+            .dicts()
+            .first()
+        ):
             return request.reply(
                 404, {"error": "not_found", "message": "Restaurant not found"}
             )
         item = {"id": str(uuid.uuid4()), "name": name.strip(), "unit_price": price}
-        conn.execute(
-            "INSERT INTO menu_items(id,restaurant,name,unit_price) VALUES(?,?,?,?)",
-            (item["id"], restaurant, item["name"], price),
-        )
+        MenuItem.insert(
+            id=item["id"], restaurant=restaurant, name=item["name"], unit_price=price
+        ).execute()
     return request.reply(201, item)

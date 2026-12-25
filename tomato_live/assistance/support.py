@@ -1,11 +1,11 @@
 from __future__ import annotations
+from tomato_live.storage.models import Location, Order, db
 
 import json
 import time
 import urllib.request
 
 from tomato_live.core.config import SUPPORT_AI_API_KEY, SUPPORT_AI_MODEL, SUPPORT_AI_URL
-from tomato_live.storage.database import database
 
 
 def support(request, actor: dict, data: dict) -> None:
@@ -25,9 +25,8 @@ def support(request, actor: dict, data: dict) -> None:
         model_result = model_support(actor, order_id, question)
         if model_result is not None:
             return request.reply(200, model_result)
-    return request.reply(
-        200, support_result(order, rider_location, question, order_id)
-    )
+    return request.reply(200, support_result(order, rider_location, question, order_id))
+
 
 def support_result(order, rider_location, question: str, order_id: str) -> dict:
     if order["status"] == "DELIVERED":
@@ -38,7 +37,9 @@ def support_result(order, rider_location, question: str, order_id: str) -> dict:
         explanation = "The order is cancelled."
     elif order["payment"] != "PAID":
         reason = "payment_pending"
-        explanation = "Payment has not succeeded, so the restaurant has not accepted the order."
+        explanation = (
+            "Payment has not succeeded, so the restaurant has not accepted the order."
+        )
     elif order["status"] == "PLACED":
         reason = "awaiting_restaurant"
         explanation = "The restaurant has not accepted the order yet."
@@ -70,9 +71,8 @@ def support_result(order, rider_location, question: str, order_id: str) -> dict:
         "rider_location": location,
     }
 
-def model_support(
-    actor: dict, requested_order_id: str, question: str
-) -> dict | None:
+
+def model_support(actor: dict, requested_order_id: str, question: str) -> dict | None:
     """OpenAI-compatible model tool loop; only the scoped order lookup is callable."""
     tool = {
         "type": "function",
@@ -145,21 +145,20 @@ def model_support(
     # Render only facts from the authorized tool result.
     return facts
 
+
 def lookup_order_tool(actor: dict, order_id: str):
     """Scoped support data tool; returns no records outside the caller's authorization."""
-    with database() as conn:
-        order = conn.execute(
-            "SELECT * FROM orders WHERE id=?", (order_id,)
-        ).fetchone()
+    with db.connection_context():
+        order = Order.select().where(Order.id == order_id).dicts().first()
         if not order or (
             actor["role"] != "admin" and actor["sub"] != order["customer"]
         ):
             return None, None
         location = (
-            conn.execute(
-                "SELECT lat,lng,seen FROM locations WHERE rider=? AND seen>?",
-                (order["rider"], time.time() - 60),
-            ).fetchone()
+            Location.select(Location.lat, Location.lng, Location.seen)
+            .where(Location.rider == order["rider"], Location.seen > time.time() - 60)
+            .dicts()
+            .first()
             if order["rider"]
             else None
         )

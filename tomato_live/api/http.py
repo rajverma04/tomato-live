@@ -1,4 +1,5 @@
 from __future__ import annotations
+from tomato_live.storage.models import Actor, MenuItem, Offer, Order, db
 
 from collections import defaultdict
 from collections import deque
@@ -10,7 +11,6 @@ import time
 
 from tomato_live.core.config import ALLOWED_ORIGINS
 from tomato_live.delivery.tracking import stream_order
-from tomato_live.storage.database import database
 from tomato_live.core.auth import read_token
 from tomato_live.commerce.orders import cancel, create_order, order_json, set_status
 from tomato_live.api.fixtures import eval_actors
@@ -19,7 +19,6 @@ from tomato_live.delivery.riders import accept, location
 from tomato_live.commerce.payments import webhook
 from tomato_live.assistance.support import support
 from tomato_live.api.openapi import OPENAPI
-
 
 RATE_LOCK = threading.Lock()
 RATE_BUCKETS: dict[tuple[str, str], deque] = defaultdict(deque)
@@ -152,8 +151,8 @@ class API(BaseHTTPRequestHandler):
             return
         if path == "/health":
             try:
-                with database() as conn:
-                    conn.execute("SELECT 1")
+                with db.connection_context():
+                    Actor.select(Actor.id).limit(1).scalar()
                 return self.reply(200, {"status": "ok"})
             except Exception:
                 return self.reply(503, {"status": "unavailable"})
@@ -168,12 +167,10 @@ class API(BaseHTTPRequestHandler):
             ):
                 return stream_order(self, actor, parts[2])
             if len(parts) == 3 and parts[:2] == ["api", "orders"]:
-                with database() as conn:
-                    order = conn.execute(
-                        "SELECT * FROM orders WHERE id=?", (parts[2],)
-                    ).fetchone()
+                with db.connection_context():
+                    order = Order.select().where(Order.id == parts[2]).dicts().first()
                     if self.can_view(actor, order):
-                        order = order_json(conn, order)
+                        order = order_json(order)
                 if not self.can_view(actor, order):
                     return self.reply(
                         404, {"error": "not_found", "message": "Order not found"}
@@ -188,31 +185,41 @@ class API(BaseHTTPRequestHandler):
                     return self.reply(
                         403, {"error": "forbidden", "message": "Forbidden"}
                     )
-                with database() as conn:
-                    rows = conn.execute(
-                        "SELECT id AS offer_id,order_id FROM offers WHERE rider=? AND state='PENDING' AND expires>? ORDER BY created",
-                        (actor["sub"], time.time()),
-                    ).fetchall()
+                with db.connection_context():
+                    rows = list(
+                        Offer.select(Offer.id.alias("offer_id"), Offer.order_id)
+                        .where(
+                            Offer.rider == actor["sub"],
+                            Offer.state == "PENDING",
+                            Offer.expires > time.time(),
+                        )
+                        .order_by(Offer.created)
+                        .dicts()
+                    )
                 return self.reply(200, {"offers": [dict(row) for row in rows]})
             if (
                 len(parts) == 4
                 and parts[:2] == ["api", "restaurants"]
                 and parts[3] == "menu"
             ):
-                with database() as conn:
-                    restaurant = conn.execute(
-                        "SELECT id FROM actors WHERE id=? AND role='restaurant'",
-                        (parts[2],),
-                    ).fetchone()
+                with db.connection_context():
+                    restaurant = (
+                        Actor.select(Actor.id)
+                        .where(Actor.id == parts[2], Actor.role == "restaurant")
+                        .dicts()
+                        .first()
+                    )
                     if not restaurant:
                         return self.reply(
                             404,
                             {"error": "not_found", "message": "Restaurant not found"},
                         )
-                    rows = conn.execute(
-                        "SELECT id,name,unit_price FROM menu_items WHERE restaurant=? AND available=1 ORDER BY name,id",
-                        (parts[2],),
-                    ).fetchall()
+                    rows = list(
+                        MenuItem.select(MenuItem.id, MenuItem.name, MenuItem.unit_price)
+                        .where(MenuItem.restaurant == parts[2], MenuItem.available == 1)
+                        .order_by(MenuItem.name, MenuItem.id)
+                        .dicts()
+                    )
                 return self.reply(200, {"items": [dict(row) for row in rows]})
             return self.reply(404, {"error": "not_found", "message": "Route not found"})
         except Exception as error:
