@@ -2,6 +2,18 @@
 
 Backend implementation of the India AI Open “Tomato Live” brief. This project has no third-party Python dependencies and can run locally with Python 3.11+ and SQLite. The HTTP API is the main deliverable; no frontend is required by the brief.
 
+## Repository layout
+
+| Folder | Contents |
+|---|---|
+| `tomato_live/` | Application entry point and packages for HTTP, configuration, storage, commerce, delivery and support |
+| `migrations/` | Versioned SQL schema |
+| `tests/` | HTTP integration tests |
+| `tools/` | Moving-rider simulator |
+| `postman/` | Importable Postman collections |
+| `docs/` | Architecture and data model |
+| `reports/` | Evaluation reports and captured API verification logs |
+
 ## Setup and run
 
 ```sh
@@ -50,7 +62,7 @@ Rider location limiting is per authenticated rider (60 pings/minute) plus a 6,00
 
 ## Database and migrations
 
-Migrations are versioned in `server.py` (`MIGRATIONS`) and mirrored in [`migrations/`](migrations/). Startup records applied versions in `schema_migrations`; it also upgrades the first prototype schema in place without dropping rows. The migrations add dispatch/tracking indexes, RTree location lookup, state/relationship guards, and offer-batch metrics. Back up the SQLite file before upgrades. Verify an upgrade with `python3 -m unittest -v` (includes legacy-row and constraint checks).
+Migrations are versioned in `tomato_live/storage/database.py` (`MIGRATIONS`) and mirrored in [`migrations/`](migrations/). Startup records applied versions in `schema_migrations`; it also upgrades the first prototype schema in place without dropping rows. The migrations add dispatch/tracking indexes, RTree location lookup, state/relationship guards, and offer-batch metrics. Back up the SQLite file before upgrades. Verify an upgrade with `python3 -m unittest -v` (includes legacy-row and constraint checks).
 
 ## API walkthrough
 
@@ -83,7 +95,7 @@ Customers and assigned participants can read `GET /api/orders/ORDER_ID` or subsc
 ## Checks
 
 ```sh
-python3 -m py_compile server.py test_api.py simulator.py
+python3 -m compileall -q server.py tomato_live tests tools
 python3 -m unittest -v
 ```
 
@@ -97,12 +109,12 @@ With a local API configured for evaluation and a fresh disposable database, run 
 # 200-order run, terminal 1
 EVAL_ACTORS_ENABLED=true DATABASE_PATH=/tmp/tomato-200.db PORT=3001 python3 server.py
 # 200-order run, terminal 2
-python3 simulator.py --url http://localhost:3001 --orders 200 --riders 100 --duration 120
+python3 tools/simulator.py --url http://localhost:3001 --orders 200 --riders 100 --duration 120
 
 # after stopping the first API, 300-order run, terminal 1
 EVAL_ACTORS_ENABLED=true DATABASE_PATH=/tmp/tomato-300.db PORT=3002 python3 server.py
 # 300-order run, terminal 2
-python3 simulator.py --url http://localhost:3002 --orders 300 --riders 100 --duration 120
+python3 tools/simulator.py --url http://localhost:3002 --orders 300 --riders 100 --duration 120
 ```
 
 It creates actors and orders, signs mock payment events, sends moving rider locations every five seconds, advances the restaurant workflow, accepts offers, completes deliveries, and reports submissions, assignment time, ping attempts/failures, duplicate assignments, and observed peak rider load/capacity violations. A small smoke run is included in the automated test suite. Latest recorded local measurements for each workload. The 200-order run predates the latest dispatch changes.
@@ -146,7 +158,7 @@ Replace path parameters with actual IDs. The implemented model tool is `lookup_o
 
 ## Feature status
 
-M1–M6, the dispatch race tests, moving-rider simulator, batching, surge and rate limiting passed local checks. M7 has a verified local lookup and a tool-call integration tested with a mock provider. External model verification, public repository eligibility and deployed evaluator checks remain pending. The latest suite passed 17 tests and the 300-order run assigned every order by 10.70 seconds. See [evaluation evidence](PROJECT_EVALUATION.md) and [architecture](ARCHITECTURE.md).
+M1–M6, the dispatch race tests, moving-rider simulator, batching, surge and rate limiting passed local checks. M7 has a verified local lookup and a tool-call integration tested with a mock provider. External model verification, public repository eligibility and deployed evaluator checks remain pending. The latest suite passed 17 tests and the 300-order run assigned every order by 10.70 seconds. See [evaluation evidence](reports/PROJECT_EVALUATION.md) and [architecture](docs/ARCHITECTURE.md).
 
 ## AI usage log
 

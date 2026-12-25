@@ -18,6 +18,19 @@ flowchart LR
     Model -->|lookup_order request| API
 ```
 
+## Source layout
+
+| Module in `tomato_live/` | Responsibility |
+|---|---|
+| `app.py`, `core/config.py`, `core/signals.py` | Process startup, environment configuration, worker wakeup and shutdown |
+| `api/http.py`, `core/auth.py`, `api/openapi.py` | HTTP routing, request and response handling, JWTs and the published contract |
+| `commerce/orders.py`, `commerce/menu.py`, `commerce/payments.py`, `api/fixtures.py` | Order lifecycle, menu pricing, signed payments and evaluator identities |
+| `delivery/dispatch.py`, `delivery/riders.py`, `delivery/geo.py` | Queue processing, proximity search, rider presence and transactional offer acceptance |
+| `storage/events.py`, `delivery/tracking.py`, `assistance/support.py` | Transactional event writes, SSE replay and authorized support lookup |
+| `storage/database.py` | SQLite connections, versioned schema and legacy upgrades |
+
+The repository-root `server.py` starts the application. The simulator and integration tests exercise the public HTTP contract.
+
 ## Data model
 
 | Tables | Relationships and purpose |

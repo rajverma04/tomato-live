@@ -1,0 +1,28 @@
+from __future__ import annotations
+
+from http.server import ThreadingHTTPServer
+import threading
+
+from tomato_live.core.config import JWT_SECRET, PORT, WEBHOOK_SECRET
+from tomato_live.core.signals import EVENTS, STOP
+from tomato_live.storage.database import migrate
+from tomato_live.delivery.dispatch import worker
+from tomato_live.api.http import API
+
+
+def main() -> None:
+    if len(JWT_SECRET) < 32 or len(WEBHOOK_SECRET) < 16:
+        raise SystemExit(
+            "Set JWT_SECRET (32+ chars) and WEBHOOK_SECRET (16+ chars) before starting"
+        )
+    migrate()
+    threading.Thread(target=worker, daemon=True, name="dispatch-worker").start()
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), API)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        STOP.set()
+        EVENTS.set()
+        server.server_close()
