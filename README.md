@@ -11,7 +11,7 @@ Backend implementation of the India AI Open “Tomato Live” brief. This projec
 | `tests/` | HTTP integration tests |
 | `tools/` | Moving-rider simulator |
 | `postman/` | Importable Postman collections |
-| `docs/` | Architecture and data model in [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
+| `docs/` | Architecture and data model in [`ARCHITECTURE.md`](ARCHITECTURE.md) |
 | `reports/` | Evaluation reports and captured API verification logs |
 
 ## Setup and run
@@ -163,7 +163,7 @@ Replace path parameters with actual IDs. The implemented model tool is `lookup_o
 
 ## Feature status
 
-M1–M6, dispatch race tests, moving-rider simulator, batching, surge and rate limiting passed local checks. M7 has a verified local lookup and a tool-call integration tested with a mock provider. The 17-test suite passes. The latest two-minute local run delivered all 300 orders in 6.60 seconds with 2,300 successful rider pings. The latest public Render run delivered all 300 orders in 69.39 seconds with 2,300 successful pings, zero duplicate assignments, and zero capacity violations. These are simulator checks, not an official evaluator result or a production-scale guarantee. See [public verification evidence](reports/hosted-51974735793.json), [local verification evidence](reports/local-fleet-optimized.json), [evaluation evidence](reports/PROJECT_EVALUATION.md), and [architecture](docs/ARCHITECTURE.md).
+M1–M6, dispatch race tests, moving-rider simulator, batching, surge and rate limiting passed local checks. M7 has a verified local lookup and a tool-call integration tested with a mock provider. The 17-test suite passes. The latest two-minute local run delivered all 300 orders in 6.60 seconds with 2,300 successful rider pings. The latest public Render run delivered all 300 orders in 69.39 seconds with 2,300 successful pings, zero duplicate assignments, and zero capacity violations. These are simulator checks, not an official evaluator result or a production-scale guarantee. See [public verification evidence](reports/hosted-51974735793.json), [local verification evidence](reports/local-fleet-optimized.json), [evaluation evidence](reports/PROJECT_EVALUATION.md), and [architecture](ARCHITECTURE.md).
 
 ## AI usage log
 
