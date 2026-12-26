@@ -1,5 +1,6 @@
 """Peewee mappings for the versioned SQLite schema."""
 
+from collections import deque
 import threading
 import time
 
@@ -10,26 +11,67 @@ from peewee import (
     FloatField,
     IntegerField,
     Model,
-    SqliteDatabase,
     TextField,
 )
+from playhouse.pool import PooledSqliteDatabase
 from tomato_live.core.config import DB_PATH
 
-class ServiceDatabase(SqliteDatabase):
-    """Record aggregate writer admission latency without logging queries or user data."""
+class ServiceDatabase(PooledSqliteDatabase):
+    """Share prepared-statement caches and admit one IMMEDIATE transaction at a time."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._writers_lock = threading.Lock()
+        self._writers = deque()
+        self._owner = threading.local()
 
     def begin(self, lock_type=None):
         if lock_type != "IMMEDIATE":
             return super().begin(lock_type)
+        if getattr(self._owner, "writing", False):
+            raise RuntimeError("Nested writer transaction")
         started = time.monotonic()
+        turn = threading.Event()
+        with self._writers_lock:
+            if not self._writers:
+                turn.set()
+            self._writers.append(turn)
+        turn.wait()
+        self._owner.writing = True
         try:
-            return super().begin(lock_type)
-        finally:
-            global _writes, _max_wait
-            elapsed = time.monotonic() - started
-            with _sample_lock:
-                _writes += 1
-                _max_wait = max(_max_wait, elapsed)
+            result = super().begin(lock_type)
+        except BaseException:
+            self._release_writer()
+            raise
+        global _writes, _max_wait
+        with _sample_lock:
+            _writes += 1
+            _max_wait = max(_max_wait, time.monotonic() - started)
+        return result
+
+    def _release_writer(self):
+        if getattr(self._owner, "writing", False):
+            self._owner.writing = False
+            with self._writers_lock:
+                self._writers.popleft()
+                if self._writers:
+                    self._writers[0].set()
+
+    def commit(self):
+        result = super().commit()
+        self._release_writer()
+        return result
+
+    def rollback(self):
+        result = super().rollback()
+        self._release_writer()
+        return result
+
+    def close(self):
+        # Manual transactions may exit on an exception before calling rollback.
+        if not self.is_closed() and self.connection().in_transaction:
+            self.rollback()
+        return super().close()
 
 
 _sample_lock = threading.Lock()
@@ -45,7 +87,8 @@ def take_write_sample():
         return result
 
 
-db = ServiceDatabase(DB_PATH, timeout=15, pragmas={"foreign_keys": 1})
+db = ServiceDatabase(DB_PATH, max_connections=128, timeout=15,
+                     check_same_thread=False, pragmas={"foreign_keys": 1, "busy_timeout": 15000})
 
 
 class Record(Model):
