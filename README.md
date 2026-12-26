@@ -11,7 +11,7 @@ Backend implementation of the India AI Open “Tomato Live” brief. This projec
 | `tests/` | HTTP integration tests |
 | `tools/` | Moving-rider simulator |
 | `postman/` | Importable Postman collections |
-| `docs/` | Architecture and data model |
+| `docs/` | Architecture and data model in [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
 | `reports/` | Evaluation reports and captured API verification logs |
 
 ## Setup and run
@@ -127,13 +127,13 @@ It creates actors and orders, signs mock payment events, sends moving rider loca
 | 200 orders / 100 riders | 120.01s | 200 | 200 | 0 | 19.31s | 23 / 2,300 | 0 | 0 | 0 | 2 |
 | 300 orders / 100 riders | 120.00s | 300 | 300 | 0 | 10.70s | 23 / 2,300 | 0 | 0 | 0 | 2 |
 
-These are local isolated reproductions, not official evaluator results. They do not verify 50,000 orders/day or production infrastructure performance.
+The 200-order result is an earlier local run. The latest 300-order local and public runs are recorded in Feature status and the linked JSON evidence. Simulator results are not official evaluator results and do not establish 50,000 orders/day production performance.
 
 ## Deployment and limits
 
-`Dockerfile` and `compose.yaml` prepare a non-root container with persistent SQLite volume and health check. With Docker available, configure secrets in `.env` and run `docker compose up --build`. No hosting provider, deployment credentials, public Git remote, or CI access are present. The brief requires a public repository created after unlock and a deployed webhook secret; publication and deployment need those external access details.
+`Dockerfile` and `compose.yaml` prepare a non-root container with persistent SQLite volume and health check. With Docker available, configure secrets in `.env` and run `docker compose up --build`. The public API and repository were verified during the hosted simulator run. The exact brief unlock timestamp is not available here, so repository creation-time eligibility remains unverified. Container deployment was not part of the hosted simulator check.
 
-The implementation uses SQLite WAL transactions, an in-database durable queue, an RTree spatial index, and one worker thread. Stale rider points are removed after 60 seconds and tracking events after the configured retention interval. It remains a single-node demo architecture. Before a 50,000-orders/day production launch, move to managed PostgreSQL/PostGIS and a shared durable queue, run the full simulator on the target, add service monitoring and backups/restore drills, and define business/legal order retention. TLS must terminate at the deployment proxy. No live support-model provider is configured in this workspace; the optional OpenAI-compatible tool-call path is covered with a local mock provider. Live provider behavior requires provider URL/model configuration and credentials.
+The implementation uses SQLite WAL transactions, an in-database durable queue, an RTree spatial index, and one worker thread. A FIFO writer queue batches writes into durable commits while isolating each request with a savepoint. Stale rider points are removed after 60 seconds and tracking events after the configured retention interval. It remains a single-node demo architecture. Before a 50,000-orders/day production launch, move to managed PostgreSQL/PostGIS and a shared durable queue, run the full simulator on the target, add service monitoring and backups/restore drills, and define business/legal order retention. TLS must terminate at the deployment proxy. No live support-model provider is configured in this workspace; the optional OpenAI-compatible tool-call path is covered with a local mock provider. Live provider behavior requires provider URL/model configuration and credentials.
 
 Dispatch tries fresh candidates first. A rider can receive a new offer 30 seconds after their previous offer expires. Location pings update the spatial index and tracking for assigned orders; the queue worker handles unassigned orders. Business changes and their SSE replay events commit in one transaction.
 
@@ -157,11 +157,13 @@ Set `EVAL_ACTORS_ENABLED=true` before starting the evaluator instance. Run the a
 | POST | `/api/support/ask` |
 | GET | `/docs` |
 
+The evaluator-facing route names above and the required tool name `lookup_order` are preserved exactly.
+
 Replace path parameters with actual IDs. The implemented model tool is `lookup_order` with argument `order_id`. The supplied brief specifies tool calls but does not prescribe a literal tool name.
 
 ## Feature status
 
-M1–M6, the dispatch race tests, moving-rider simulator, batching, surge and rate limiting passed local checks. M7 has a verified local lookup and a tool-call integration tested with a mock provider. External model verification, public repository eligibility and deployed evaluator checks remain pending. The latest suite passed 17 tests and the 300-order run assigned every order by 10.70 seconds. See [evaluation evidence](reports/PROJECT_EVALUATION.md) and [architecture](docs/ARCHITECTURE.md).
+M1–M6, dispatch race tests, moving-rider simulator, batching, surge and rate limiting passed local checks. M7 has a verified local lookup and a tool-call integration tested with a mock provider. The 17-test suite passes. The latest two-minute local run delivered all 300 orders in 6.60 seconds with 2,300 successful rider pings. The latest public Render run delivered all 300 orders in 69.39 seconds with 2,300 successful pings, zero duplicate assignments, and zero capacity violations. These are simulator checks, not an official evaluator result or a production-scale guarantee. See [public verification evidence](reports/hosted-51974735793.json), [local verification evidence](reports/local-fleet-optimized.json), [evaluation evidence](reports/PROJECT_EVALUATION.md), and [architecture](docs/ARCHITECTURE.md).
 
 ## AI usage log
 
