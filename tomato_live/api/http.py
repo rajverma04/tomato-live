@@ -13,6 +13,7 @@ from tomato_live.core.config import ALLOWED_ORIGINS
 from tomato_live.delivery.tracking import stream_order
 from tomato_live.core.auth import read_token
 from tomato_live.commerce.orders import cancel, create_order, order_json, set_status
+from tomato_live.storage.write_queue import writer
 from tomato_live.api.fixtures import eval_actors
 from tomato_live.commerce.menu import menu
 from tomato_live.delivery.riders import accept, location
@@ -250,9 +251,9 @@ class API(BaseHTTPRequestHandler):
             if path == "/api/eval/actors":
                 return eval_actors(self, data)
             if path == "/api/payments/webhook":
-                return webhook(self, raw, data)
+                return writer.submit(webhook, self, raw, data)
             if path == "/api/orders":
-                return create_order(self, data)
+                return writer.submit(create_order, self, data)
             actor = self.auth()
             if path == "/api/support/ask":
                 return support(self, actor, data)
@@ -267,26 +268,26 @@ class API(BaseHTTPRequestHandler):
                 and parts[:2] == ["api", "riders"]
                 and parts[3] == "location"
             ):
-                return location(self, actor, parts[2], data)
+                return writer.submit(location, self, actor, parts[2], data)
             if (
                 len(parts) == 4
                 and parts[:2] == ["api", "orders"]
                 and parts[3] == "status"
             ):
-                return set_status(self, actor, parts[2], data)
+                return writer.submit(set_status, self, actor, parts[2], data)
             if (
                 len(parts) == 4
                 and parts[:2] == ["api", "orders"]
                 and parts[3] == "cancel"
             ):
-                return cancel(self, actor, parts[2])
+                return writer.submit(cancel, self, actor, parts[2])
             if (
                 len(parts) == 6
                 and parts[:2] == ["api", "riders"]
                 and parts[3] == "offers"
                 and parts[5] == "accept"
             ):
-                return accept(self, actor, parts[2], parts[4])
+                return writer.submit(accept, self, actor, parts[2], parts[4])
             return self.reply(404, {"error": "not_found", "message": "Route not found"})
         except Exception as error:
             self.error(error)

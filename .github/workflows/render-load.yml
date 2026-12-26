@@ -14,6 +14,8 @@ jobs:
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
+      - name: Wait for the evaluator to be healthy
+        run: curl --fail --silent --show-error --retry 2 --max-time 120 https://tomato-live-lxwt.onrender.com/health
       - name: Exercise the public evaluator deployment
         run: |
           set -o pipefail
@@ -21,6 +23,7 @@ jobs:
       - name: Report measured results
         if: always()
         run: |
+          test -s result.json || exit 0
           python3 - <<'PY'
           import json, os
           from pathlib import Path

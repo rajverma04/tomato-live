@@ -42,11 +42,10 @@ def webhook(request, raw: bytes, data: dict) -> None:
     if not isinstance(order_id, str) or type(amount) is not int or amount < 0:
         raise ValueError("Invalid payment data")
     body_hash = hashlib.sha256(raw).hexdigest()
-    with db.connection_context():
-        db.begin("IMMEDIATE")
+    with db.atomic("IMMEDIATE") as transaction:
         order = Order.select(Order.total).where(Order.id == order_id).dicts().first()
         if not order or order["total"] != amount:
-            db.rollback()
+            transaction.rollback()
             return request.reply(
                 400,
                 {
@@ -66,18 +65,16 @@ def webhook(request, raw: bytes, data: dict) -> None:
                 or existing["amount"] != amount
                 or existing["body_hash"] != body_hash
             ):
-                db.rollback()
+                transaction.rollback()
                 return request.reply(
                     409,
                     {"error": "event_conflict", "message": "Event ID was reused"},
                 )
-            db.commit()
             return request.reply(200, {"received": True, "duplicate": True})
         Payment.insert(
             event=event_id, order_id=order_id, amount=amount, body_hash=body_hash
         ).execute()
         Order.update(payment="PAID").where(Order.id == order_id).execute()
         emit(order_id, {"type": "payment", "status": "PAID"})
-        db.commit()
         EVENTS.set()
     return request.reply(200, {"received": True})

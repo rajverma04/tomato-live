@@ -33,8 +33,7 @@ def location(request, actor: dict, rider: str, data: dict) -> None:
     if not valid_coords(lat, lng):
         raise ValueError("Invalid coordinates")
     now = time.time()
-    with db.connection_context():
-        db.begin("IMMEDIATE")
+    with db.atomic("IMMEDIATE") as transaction:
         previous = (
             Location.select(Location.seen)
             .where(Location.rider == rider)
@@ -84,7 +83,6 @@ def location(request, actor: dict, rider: str, data: dict) -> None:
                 order["id"],
                 {"type": "location", "lat": lat, "lng": lng, "eta_minutes": eta},
             )
-        db.commit()
     # The worker already schedules retries for waiting orders.
     if orders:
         EVENTS.set()
@@ -94,8 +92,7 @@ def location(request, actor: dict, rider: str, data: dict) -> None:
 def accept(request, actor: dict, rider: str, offer_id: str) -> None:
     if actor["role"] != "rider" or actor["sub"] != rider:
         return request.reply(403, {"error": "forbidden", "message": "Forbidden"})
-    with db.connection_context():
-        db.begin("IMMEDIATE")
+    with db.atomic("IMMEDIATE") as transaction:
         offer = (
             Offer.select()
             .where(
@@ -108,7 +105,7 @@ def accept(request, actor: dict, rider: str, offer_id: str) -> None:
             .first()
         )
         if not offer:
-            db.rollback()
+            transaction.rollback()
             return request.reply(
                 409,
                 {
@@ -149,7 +146,7 @@ def accept(request, actor: dict, rider: str, offer_id: str) -> None:
             or not capacity
             or capacity["active"] + len(orders) > capacity["capacity"]
         ):
-            db.rollback()
+            transaction.rollback()
             return request.reply(
                 409,
                 {
@@ -177,7 +174,7 @@ def accept(request, actor: dict, rider: str, offer_id: str) -> None:
                 .execute()
                 != 1
             ):
-                db.rollback()
+                transaction.rollback()
                 return request.reply(
                     409,
                     {
@@ -201,7 +198,6 @@ def accept(request, actor: dict, rider: str, offer_id: str) -> None:
                     "batch_id": offer["batch_id"],
                 },
             )
-        db.commit()
         EVENTS.set()
     return request.reply(
         200,

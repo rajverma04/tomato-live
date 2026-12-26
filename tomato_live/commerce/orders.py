@@ -79,8 +79,7 @@ def create_order(request, data: dict) -> None:
         raise ValueError("Priced orders require menu items")
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":"))
     order_id = str(uuid.uuid4())
-    with db.connection_context():
-        db.begin("IMMEDIATE")
+    with db.atomic("IMMEDIATE") as transaction:
         old = (
             Idempotency.select(Idempotency.body, Idempotency.order_id)
             .where(Idempotency.actor == actor["sub"], Idempotency.key == key)
@@ -89,7 +88,7 @@ def create_order(request, data: dict) -> None:
         )
         if old:
             if old["body"] != canonical:
-                db.rollback()
+                transaction.rollback()
                 return request.reply(
                     409,
                     {
@@ -99,7 +98,6 @@ def create_order(request, data: dict) -> None:
                 )
             order = Order.select().where(Order.id == old["order_id"]).dicts().first()
             output = order_json(order)
-            db.commit()
             return request.reply(200, output)
         if (
             not Actor.select(Actor.id)
@@ -107,7 +105,7 @@ def create_order(request, data: dict) -> None:
             .dicts()
             .first()
         ):
-            db.rollback()
+            transaction.rollback()
             raise ValueError("Unknown restaurant")
         priced = []
         if items is not None:
@@ -123,7 +121,7 @@ def create_order(request, data: dict) -> None:
             )
             by_id = {row["id"]: row for row in rows}
             if len(by_id) != len(items):
-                db.rollback()
+                transaction.rollback()
                 raise ValueError("Menu item unavailable for this restaurant")
             priced = [
                 {
@@ -138,7 +136,7 @@ def create_order(request, data: dict) -> None:
             if calculated > 100_000_000 or (
                 "total" in data and (type(total) is not int or total != calculated)
             ):
-                db.rollback()
+                transaction.rollback()
                 raise ValueError("Submitted total does not match server pricing")
             total = calculated
         Order.insert(
@@ -167,7 +165,6 @@ def create_order(request, data: dict) -> None:
         order = Order.select().where(Order.id == order_id).dicts().first()
         output = order_json(order)
         emit(order_id, {"type": "status", "status": "PLACED"})
-        db.commit()
         EVENTS.set()
     return request.reply(201, output)
 
@@ -187,8 +184,7 @@ def set_status(request, actor: dict, order_id: str, data: dict) -> None:
         "READY": "PICKED_UP",
         "PICKED_UP": "DELIVERED",
     }
-    with db.connection_context():
-        db.begin("IMMEDIATE")
+    with db.atomic("IMMEDIATE") as transaction:
         order = (
             Order.select()
             .where(Order.id == order_id, Order.restaurant == actor["sub"])
@@ -196,12 +192,12 @@ def set_status(request, actor: dict, order_id: str, data: dict) -> None:
             .first()
         )
         if not order:
-            db.rollback()
+            transaction.rollback()
             return request.reply(
                 404, {"error": "not_found", "message": "Order not found"}
             )
         if order["payment"] != "PAID" or allowed.get(order["status"]) != target:
-            db.rollback()
+            transaction.rollback()
             return request.reply(
                 409,
                 {
@@ -210,7 +206,7 @@ def set_status(request, actor: dict, order_id: str, data: dict) -> None:
                 },
             )
         if target == "PICKED_UP" and not order["rider"]:
-            db.rollback()
+            transaction.rollback()
             return request.reply(
                 409,
                 {
@@ -224,7 +220,7 @@ def set_status(request, actor: dict, order_id: str, data: dict) -> None:
             .execute()
         )
         if updated != 1:
-            db.rollback()
+            transaction.rollback()
             return request.reply(
                 409,
                 {
@@ -242,7 +238,6 @@ def set_status(request, actor: dict, order_id: str, data: dict) -> None:
                 update={Job.available: fn.MIN(Job.available, EXCLUDED.available)},
             ).execute()
         emit(order_id, {"type": "status", "status": target})
-        db.commit()
         EVENTS.set()
     return request.reply(
         200, {"id": order_id, "status": target, "total": order["total"]}
@@ -252,8 +247,7 @@ def set_status(request, actor: dict, order_id: str, data: dict) -> None:
 def cancel(request, actor: dict, order_id: str) -> None:
     if actor["role"] != "customer":
         return request.reply(403, {"error": "forbidden", "message": "Forbidden"})
-    with db.connection_context():
-        db.begin("IMMEDIATE")
+    with db.atomic("IMMEDIATE") as transaction:
         order = (
             Order.select()
             .where(Order.id == order_id, Order.customer == actor["sub"])
@@ -261,12 +255,12 @@ def cancel(request, actor: dict, order_id: str) -> None:
             .first()
         )
         if not order:
-            db.rollback()
+            transaction.rollback()
             return request.reply(
                 404, {"error": "not_found", "message": "Order not found"}
             )
         if order["status"] not in ("PLACED", "ACCEPTED"):
-            db.rollback()
+            transaction.rollback()
             return request.reply(
                 409,
                 {
@@ -278,7 +272,6 @@ def cancel(request, actor: dict, order_id: str) -> None:
             Order.id == order_id, Order.status == order["status"]
         ).execute()
         emit(order_id, {"type": "status", "status": "CANCELLED"})
-        db.commit()
         EVENTS.set()
     return request.reply(
         200, {"id": order_id, "status": "CANCELLED", "total": order["total"]}
