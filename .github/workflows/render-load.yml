@@ -1,0 +1,37 @@
+name: Render fleet verification
+on:
+  workflow_dispatch:
+  push:
+    tags: ['render-load-*']
+permissions:
+  contents: read
+concurrency:
+  group: render-fleet-verification
+  cancel-in-progress: false
+jobs:
+  public-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise the public evaluator deployment
+        run: |
+          set -o pipefail
+          python3 tools/simulator.py --url https://tomato-live-lxwt.onrender.com --orders 300 --riders 100 --duration 120 --lat 17.45 --lng 78.39 | tee result.json
+      - name: Report measured results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          result = json.loads(Path("result.json").read_text())
+          result.pop("error_samples", None)
+          print("::notice title=Fleet verification::" + json.dumps(result))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as report:
+              report.write("```json\n" + json.dumps(result, indent=2) + "\n```\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: render-load-result
+          path: result.json

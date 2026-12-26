@@ -82,14 +82,20 @@ async def simulate(args):
     started = clock()
     end = started + args.duration
     complete = None
+    timings = {}
     loop = asyncio.get_running_loop()
 
     async def call(pool, *params):
+        queued = clock()
         def send():
-            if clock() >= end:
-                return 0, {}
-            return api.request(*params)
-        result = await loop.run_in_executor(pool, send)
+            admitted = clock()
+            if admitted >= end:
+                return (0, {}), admitted
+            return api.request(*params), admitted
+        result, admitted = await loop.run_in_executor(pool, send)
+        waits, trips = timings.setdefault(params[0], ([], []))
+        waits.append(admitted - queued)
+        trips.append(clock() - admitted)
         return result if clock() <= end else (0, {})
 
     async def place(i):
@@ -146,7 +152,7 @@ async def simulate(args):
         load = 0
         await asyncio.sleep(i / len(riders))
         while clock() < end and len(delivered) < args.orders:
-            code, offers = await call(dispatchers, "offers", "GET", path, None, rider["token"])
+            code, offers = await call(pollers, "offers", "GET", path, None, rider["token"])
             for offer in offers.get("offers", []):
                 if offer["order_id"] not in created or offer["order_id"] in assigned:
                     continue
@@ -175,8 +181,9 @@ async def simulate(args):
                         load -= 1
             await asyncio.sleep(.35 if offers.get("offers") else 1)
     pending = iter(range(args.orders))
-    with (ThreadPoolExecutor(12) as producers, ThreadPoolExecutor(16) as dispatchers,
-          ThreadPoolExecutor(12) as locations):
+    with (ThreadPoolExecutor(12) as producers, ThreadPoolExecutor(20) as dispatchers,
+          ThreadPoolExecutor(12) as pollers,
+          ThreadPoolExecutor(32) as locations):
         await asyncio.gather(*(produce() for _ in range(min(12, args.orders))),
                              *(move(i, r) for i, r in enumerate(riders)),
                              *(ride(i, r) for i, r in enumerate(riders)))
@@ -189,6 +196,12 @@ async def simulate(args):
                   maximum_simulated_rider_load=peak, ping_attempts=ping_attempts,
                   valid_ping_failures=ping_failures, missed_ping_slots=missed,
                   errors=dict(api.errors), error_samples=api.samples)
+    def percentile95(samples):
+        return round(1000 * sorted(samples)[int(.95 * (len(samples) - 1))], 1)
+    result["stage_p95_ms"] = {
+        stage: {"client_queue": percentile95(waits), "request": percentile95(trips)}
+        for stage, (waits, trips) in timings.items()
+    }
     print(json.dumps(result))
     return (len(delivered) == args.orders and not any((duplicates, violations, missed, ping_failures)))
 
