@@ -10,6 +10,10 @@ from tomato_live.delivery.dispatch import worker
 from tomato_live.api.http import API
 
 
+class DeliveryServer(ThreadingHTTPServer):
+    request_queue_size = 128
+
+
 def main() -> None:
     if len(JWT_SECRET) < 32 or len(WEBHOOK_SECRET) < 16:
         raise SystemExit(
@@ -17,7 +21,7 @@ def main() -> None:
         )
     migrate()
     threading.Thread(target=worker, daemon=True, name="dispatch-worker").start()
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), API)
+    server = DeliveryServer(("0.0.0.0", PORT), API)
     print(f"Tomato Live listening on port {server.server_port} — http://localhost:{server.server_port}/docs", flush=True)
     try:
         server.serve_forever()

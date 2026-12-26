@@ -1,5 +1,8 @@
 """Peewee mappings for the versioned SQLite schema."""
 
+import threading
+import time
+
 from peewee import (
     Column,
     AutoField,
@@ -12,7 +15,37 @@ from peewee import (
 )
 from tomato_live.core.config import DB_PATH
 
-db = SqliteDatabase(DB_PATH, timeout=15, pragmas={"foreign_keys": 1})
+class ServiceDatabase(SqliteDatabase):
+    """Record aggregate writer admission latency without logging queries or user data."""
+
+    def begin(self, lock_type=None):
+        if lock_type != "IMMEDIATE":
+            return super().begin(lock_type)
+        started = time.monotonic()
+        try:
+            return super().begin(lock_type)
+        finally:
+            global _writes, _max_wait
+            elapsed = time.monotonic() - started
+            with _sample_lock:
+                _writes += 1
+                _max_wait = max(_max_wait, elapsed)
+
+
+_sample_lock = threading.Lock()
+_writes = 0
+_max_wait = 0.0
+
+
+def take_write_sample():
+    global _writes, _max_wait
+    with _sample_lock:
+        result = (_writes, round(_max_wait * 1000, 1))
+        _writes, _max_wait = 0, 0.0
+        return result
+
+
+db = ServiceDatabase(DB_PATH, timeout=15, pragmas={"foreign_keys": 1})
 
 
 class Record(Model):

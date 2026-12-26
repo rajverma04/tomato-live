@@ -97,9 +97,13 @@ class API(BaseHTTPRequestHandler):
         for key, value in (extra_headers or {}).items():
             self.send_header(key, value)
         self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
+        try:
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # The proxy or client disconnected. Sending another response would fail too.
+            self.close_connection = True
 
     def read_body(self) -> tuple[bytes, dict]:
         size = int(self.headers.get("Content-Length", "0"))
