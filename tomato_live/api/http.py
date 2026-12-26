@@ -1,5 +1,5 @@
 from __future__ import annotations
-from tomato_live.storage.models import Actor, MenuItem, Offer, Order, db
+from tomato_live.storage.models import Actor, MenuItem, Order, db
 
 from collections import defaultdict
 from collections import deque
@@ -14,6 +14,7 @@ from tomato_live.delivery.tracking import stream_order
 from tomato_live.core.auth import read_token
 from tomato_live.commerce.orders import cancel, create_order, order_json, set_status
 from tomato_live.storage.write_queue import writer
+from tomato_live.storage.fleet_queries import pending_offers
 from tomato_live.api.fixtures import eval_actors
 from tomato_live.commerce.menu import menu
 from tomato_live.delivery.riders import accept, location
@@ -191,17 +192,10 @@ class API(BaseHTTPRequestHandler):
                         403, {"error": "forbidden", "message": "Forbidden"}
                     )
                 with db.connection_context():
-                    rows = list(
-                        Offer.select(Offer.id.alias("offer_id"), Offer.order_id)
-                        .where(
-                            Offer.rider == actor["sub"],
-                            Offer.state == "PENDING",
-                            Offer.expires > time.time(),
-                        )
-                        .order_by(Offer.created)
-                        .dicts()
-                    )
-                return self.reply(200, {"offers": [dict(row) for row in rows]})
+                    rows = pending_offers.execute(rider=actor["sub"], now=time.time()).fetchall()
+                return self.reply(200, {"offers": [
+                    {"offer_id": offer_id, "order_id": order_id} for offer_id, order_id in rows
+                ]})
             if (
                 len(parts) == 4
                 and parts[:2] == ["api", "restaurants"]

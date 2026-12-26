@@ -150,8 +150,12 @@ async def simulate(args):
         nonlocal complete, duplicates, violations, peak
         path = f"/api/riders/{rider['id']}/offers"
         load = 0
-        await asyncio.sleep(i / len(riders))
+        poll_interval = min(4, args.duration / 12)
+        await asyncio.sleep(poll_interval * i / len(riders))
         while clock() < end and len(delivered) < args.orders:
+            if not ready:
+                await asyncio.sleep(.2)
+                continue
             code, offers = await call(pollers, "offers", "GET", path, None, rider["token"])
             for offer in offers.get("offers", []):
                 if offer["order_id"] not in created or offer["order_id"] in assigned:
@@ -179,7 +183,7 @@ async def simulate(args):
                     else:
                         delivered.add(oid)
                         load -= 1
-            await asyncio.sleep(.35 if offers.get("offers") else 1)
+            await asyncio.sleep(.35 if offers.get("offers") else poll_interval)
     pending = iter(range(args.orders))
     with (ThreadPoolExecutor(12) as producers, ThreadPoolExecutor(20) as dispatchers,
           ThreadPoolExecutor(12) as pollers,

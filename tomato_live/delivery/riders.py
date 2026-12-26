@@ -1,15 +1,14 @@
 from __future__ import annotations
 from tomato_live.storage.models import (
     Actor,
-    ActorRowID,
     DispatchMetric,
     Job,
-    Location,
-    LocationIndex,
     Offer,
     Order,
     db,
 )
+
+from tomato_live.storage import fleet_queries
 
 import math
 import time
@@ -33,14 +32,12 @@ def location(request, actor: dict, rider: str, data: dict) -> None:
     if not valid_coords(lat, lng):
         raise ValueError("Invalid coordinates")
     now = time.time()
-    with db.atomic("IMMEDIATE") as transaction:
-        previous = (
-            Location.select(Location.seen)
-            .where(Location.rider == rider)
-            .dicts()
-            .first()
-        )
-        if previous is None or previous["seen"] <= now - 60:
+    with db.atomic("IMMEDIATE"):
+        presence = fleet_queries.rider_presence.execute(rider=rider).fetchone()
+        if presence is None:
+            return request.reply(404, {"error": "not_found", "message": "Rider not found"})
+        rowid, previous = presence
+        if previous is None or previous <= now - 60:
             # Expedite existing jobs near a returning rider without creating jobs per ping.
             radius = MAX_DISPATCH_RADIUS_KM if SURGE_ENABLED else RADIUS_KM
             lat_delta = radius / 110.574
@@ -56,31 +53,16 @@ def location(request, actor: dict, rider: str, data: dict) -> None:
                     )
                 ),
             ).execute()
-        Location.insert(rider=rider, lat=lat, lng=lng, seen=now).on_conflict(
-            conflict_target=[Location.rider],
-            preserve=[Location.lat, Location.lng, Location.seen],
-        ).execute()
-        row = (
-            Actor.select(ActorRowID.alias("rowid"))
-            .where(Actor.id == rider)
-            .dicts()
-            .first()
-        )
-        LocationIndex.replace(
-            rowid=row["rowid"], min_lat=lat, max_lat=lat, min_lng=lng, max_lng=lng
-        ).execute()
-        orders = list(
-            Order.select(Order.id, Order.lat, Order.lng)
-            .where(Order.rider == rider, Order.status.in_(["READY", "PICKED_UP"]))
-            .dicts()
-        )
-        for order in orders:
+        fleet_queries.save_location.execute(rider=rider, lat=lat, lng=lng, now=now)
+        fleet_queries.save_point.execute(rowid=rowid, lat=lat, lng=lng)
+        orders = fleet_queries.tracked_orders.execute(rider=rider).fetchall()
+        for order_id, destination_lat, destination_lng in orders:
             eta = max(
                 1,
-                math.ceil(distance_km(lat, lng, order["lat"], order["lng"]) / 25 * 60),
+                math.ceil(distance_km(lat, lng, destination_lat, destination_lng) / 25 * 60),
             )
             emit(
-                order["id"],
+                order_id,
                 {"type": "location", "lat": lat, "lng": lng, "eta_minutes": eta},
             )
     # The worker already schedules retries for waiting orders.

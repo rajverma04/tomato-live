@@ -218,8 +218,13 @@ def worker() -> None:
                 if not jobs:
                     EVENTS.wait(.2)
                     EVENTS.clear()
-                for job in jobs:
-                    with db.atomic("IMMEDIATE"):
+                    continue
+                # Give the worker a bounded slice of the writer lock. Acquiring
+                # it for each order lets a full batch of HTTP writes cut in
+                # between every two offers.
+                with db.atomic("IMMEDIATE"):
+                    slice_end = time.monotonic() + .10
+                    for job in jobs:
                         current = time.time()
                         if not Job.select().where(Job.id == job["id"], Job.available <= current,
                                                   Job.lease_until <= current).exists():
@@ -228,8 +233,10 @@ def worker() -> None:
                             Job.delete().where(Job.id == job["id"]).execute()
                         else:
                             Job.update(available=current + 5).where(Job.id == job["id"]).execute()
-                    max_lag = max(max_lag, current - job["available"])
-                    processed += 1
+                        max_lag = max(max_lag, current - job["available"])
+                        processed += 1
+                        if time.monotonic() >= slice_end:
+                            break
             except Exception as exc:
                 print(f"dispatch worker error={type(exc).__name__}", flush=True)
                 STOP.wait(.5)
